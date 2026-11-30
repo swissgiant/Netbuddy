@@ -563,6 +563,29 @@ async def match_servers(session: AsyncSession) -> MatchReport:
     resips = {str(r.ip) for r in res}
     server_subnets = {_slash24(str(r.ip)) for r in res if r.zone == "server"}
 
+    # DNS-Suffix je Standort aus vorhandenen FQDNs ableiten (z.B. Sulgen -> bls.local),
+    # um den vollen Domainnamen auch an VM-Namen ohne dns_name anzuhängen.
+    dom_by_site: dict[uuid.UUID | None, collections.Counter[str]] = collections.defaultdict(
+        collections.Counter
+    )
+    for p in phys:
+        if p.dns_name and "." in p.dns_name:
+            dom_by_site[p.site_id][p.dns_name.split(".", 1)[1].lower()] += 1
+    for v in virt:
+        if v.dns_name and "." in v.dns_name:
+            dom_by_site[v.site_id][v.dns_name.split(".", 1)[1].lower()] += 1
+    site_domain = {
+        sid: counter.most_common(1)[0][0] for sid, counter in dom_by_site.items() if counter
+    }
+
+    def _make_fqdn(dns: str | None, display: str, site_id: uuid.UUID | None) -> str:
+        if dns and "." in dns:
+            return dns  # echter FQDN aus dem Inventar
+        base = dns or display
+        if base and "." not in base and site_domain.get(site_id):
+            return f"{base.lower()}.{site_domain[site_id]}"  # Suffix anhängen
+        return base
+
     report = MatchReport(reservations=len(res), matched=0, matched_by_ip=0, matched_by_name=0)
     for r in res:
         ip = str(r.ip)
@@ -574,7 +597,7 @@ async def match_servers(session: AsyncSession) -> MatchReport:
                 hit = nameidx.get(key)
         if hit is not None:
             kind, sid, display, dns = hit
-            r.fqdn = dns or display
+            r.fqdn = _make_fqdn(dns, display, r.site_id)
             r.linked_server_id = sid
             r.linked_server_kind = kind
             report.matched += 1

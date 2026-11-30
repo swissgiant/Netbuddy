@@ -230,8 +230,9 @@ export function IpamView({ onOpenServer }: { onOpenServer: (kind: string, query:
           <div style={{ marginTop: 8, display: "flex", gap: 24, flexWrap: "wrap" }}>
             {match.server_unmatched.length > 0 && (
               <div>
-                <strong className="error">
-                  ⚠️ Nicht (mehr) im Inventar — ggf. gelöscht ({match.server_unmatched.length})
+                <strong style={{ color: "var(--warn, #b80)" }}>
+                  ⚠️ Nicht im NetBuddy-Inventar — z.B. Hyper-V/extern/umbenannt oder gelöscht (
+                  {match.server_unmatched.length})
                 </strong>
                 <ul style={{ margin: "4px 0" }}>
                   {match.server_unmatched.map((m) => (
