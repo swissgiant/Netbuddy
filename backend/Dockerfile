@@ -20,6 +20,11 @@ RUN uv sync --frozen --no-dev
 FROM python:3.12-slim-bookworm AS runtime
 
 WORKDIR /app
+# iputils-ping: IPAM-Allocator prüft eine Kandidat-IP zusätzlich per ICMP-Ping (unprivilegiert
+# über ping_group_range, siehe Compose-sysctl).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends iputils-ping \
+    && rm -rf /var/lib/apt/lists/*
 # Nicht-root Benutzer (read-only-Tool, aber Prinzip der geringsten Rechte).
 RUN useradd --create-home --uid 10001 app
 
