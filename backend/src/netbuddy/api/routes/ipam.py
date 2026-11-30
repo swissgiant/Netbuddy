@@ -39,6 +39,9 @@ class IpReservationRead(BaseModel):
     notes: str | None
     last_verified_at: datetime | None
     verified_result: str | None
+    fqdn: str | None = None
+    linked_server_id: uuid.UUID | None = None
+    linked_server_kind: str | None = None
     created_at: datetime
 
 
@@ -59,10 +62,12 @@ class IpReservationUpdate(BaseModel):
 
 
 class AllocateRequest(BaseModel):
-    cidr: str
     hostname: str
+    site_id: uuid.UUID | None = None  # Standort -> Server-Subnetz automatisch
+    cidr: str | None = None  # alternativ direktes Subnetz
     zone: str | None = None
     do_live_verify: bool = True
+    do_ping: bool = True
 
 
 class ImportRequest(BaseModel):
@@ -188,14 +193,27 @@ async def find_free(
 async def allocate_ip(
     body: AllocateRequest, session: SessionDep, user: CurrentUserDep
 ) -> IpReservationRead:
+    cidr = body.cidr
+    if cidr is None:
+        if body.site_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail="Standort oder Subnetz nötig"
+            )
+        cidr = await ipam.server_subnet_for_site(session, body.site_id)
+        if cidr is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Kein Server-Subnetz für diesen Standort bekannt",
+            )
     try:
         row = await ipam.allocate(
             session,
-            cidr=body.cidr,
+            cidr=cidr,
             hostname=body.hostname,
             zone=body.zone,
             actor=user,
             do_live_verify=body.do_live_verify,
+            do_ping=body.do_ping,
         )
     except ipam.AllocationError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
@@ -204,6 +222,25 @@ async def allocate_ip(
             status_code=status.HTTP_400_BAD_REQUEST, detail=f"Ungültiges CIDR: {exc}"
         ) from exc
     return _read(row, await _site_names(session))
+
+
+@router.post("/match", response_model=ipam.MatchReport)
+async def match_against_servers(session: SessionDep, user: CurrentUserDep) -> ipam.MatchReport:
+    """Reservierungen gegen die Serverliste (physical/virtual) abgleichen: FQDN + Querlink setzen,
+    verwaiste Einträge (Server gelöscht) und fehlende Server melden."""
+    report = await ipam.match_servers(session)
+    await audit(
+        session,
+        user,
+        "ip.match",
+        "servers",
+        {
+            "matched": report.matched,
+            "unmatched": len(report.server_unmatched),
+            "missing": len(report.servers_not_in_list),
+        },
+    )
+    return report
 
 
 @router.post("/import", response_model=ipam.ImportSummary)

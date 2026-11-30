@@ -54,6 +54,10 @@ class IpReservation(TimestampMixin, SoftDeleteMixin, Base):
         DateTime(timezone=True), nullable=True
     )
     verified_result: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # Abgleich gegen die Serverliste (physical/virtual): voller DNS-Name + Querlink
+    fqdn: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    linked_server_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    linked_server_kind: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
     __table_args__ = (
         Index(

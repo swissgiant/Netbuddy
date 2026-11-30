@@ -62,7 +62,20 @@ const NAV: { key: View; label: string; adminOnly?: boolean }[] = [
 
 export default function App() {
   const [view, setView] = useState<View>("topology");
+  const [pserverQuery, setPserverQuery] = useState<string | undefined>();
+  const [vserverQuery, setVserverQuery] = useState<string | undefined>();
   const [theme, setTheme] = useState<Theme>(initialTheme());
+
+  // Querlink aus der IP-Liste auf den Server (öffnet die Liste mit vorgefülltem Filter)
+  const openServer = (kind: string, query: string) => {
+    if (kind === "virtual") {
+      setVserverQuery(query);
+      setView("vservers");
+    } else {
+      setPserverQuery(query);
+      setView("pservers");
+    }
+  };
   // undefined = lädt, null = nicht angemeldet
   const [user, setUser] = useState<AuthUser | null | undefined>(undefined);
 
@@ -118,9 +131,9 @@ export default function App() {
         {view === "poe" && <PoeView />}
         {view === "sites" && <SitesView />}
         {view === "vlans" && <VlanView />}
-        {view === "ipam" && <IpamView />}
-        {view === "pservers" && <PhysicalServersView />}
-        {view === "vservers" && <VirtualServersView />}
+        {view === "ipam" && <IpamView onOpenServer={openServer} />}
+        {view === "pservers" && <PhysicalServersView initialQuery={pserverQuery} />}
+        {view === "vservers" && <VirtualServersView initialQuery={vserverQuery} />}
         {view === "storage" && <StorageDevicesView />}
         {view === "vcenter" && <VcenterView />}
         {view === "credentials" && <CredentialsView />}

@@ -13,10 +13,10 @@ const HW = ["ok", "warning", "critical", "unknown"];
 const HW_ICON: Record<string, string> = { ok: "🟢", warning: "🟡", critical: "🔴", unknown: "⚪" };
 const gb = (mb: number | null) => (mb == null ? "" : `${Math.round(mb / 1024)} GB`);
 
-export function PhysicalServersView() {
+export function PhysicalServersView({ initialQuery }: { initialQuery?: string } = {}) {
   const [rows, setRows] = useState<PhysicalServer[]>([]);
   const [sites, setSites] = useState<Site[]>([]);
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(initialQuery ?? "");
   const [siteFilter, setSiteFilter] = useState<string>("");
   const [roleFilter, setRoleFilter] = useState<string>("");
   const [hwFilter, setHwFilter] = useState<string>("");

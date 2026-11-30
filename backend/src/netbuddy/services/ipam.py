@@ -9,6 +9,8 @@
   Tabelle** des Standorts und legt die Reservierung an (mit Audit-Log).
 """
 
+import asyncio
+import collections
 import ipaddress
 import re
 import uuid
@@ -369,8 +371,47 @@ async def _load_api_credential(session: AsyncSession, device: Device) -> Credent
     return creds[0] if creds else None
 
 
+async def _ping(ip: str) -> bool | None:
+    """True = antwortet (belegt), False = keine Antwort (frei), None = Ping nicht möglich."""
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "ping",
+            "-c",
+            "1",
+            "-W",
+            "1",
+            ip,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+    except (FileNotFoundError, PermissionError, OSError):
+        return None
+    try:
+        async with asyncio.timeout(2.5):
+            rc = await proc.wait()
+    except TimeoutError:
+        proc.kill()
+        return False
+    return rc == 0
+
+
+async def server_subnet_for_site(session: AsyncSession, site_id: uuid.UUID) -> str | None:
+    """Dominantes /24 unter den ``server``-Reservierungen eines Standorts (= dessen Server-LAN)."""
+    rows = (
+        await session.execute(
+            select(IpReservation.ip).where(
+                IpReservation.site_id == site_id,
+                IpReservation.deleted_at.is_(None),
+                IpReservation.zone == "server",
+            )
+        )
+    ).all()
+    counts = collections.Counter(_slash24(str(ip)) for (ip,) in rows if _slash24(str(ip)))
+    return counts.most_common(1)[0][0] if counts else None
+
+
 class AllocationError(Exception):
-    """Keine freie Adresse (ggf. nach Live-Verify) verfügbar."""
+    """Keine freie Adresse (ggf. nach Live-Verify/Ping) verfügbar."""
 
 
 async def allocate(
@@ -381,26 +422,36 @@ async def allocate(
     zone: str | None = None,
     actor: User | None = None,
     do_live_verify: bool = True,
+    do_ping: bool = True,
 ) -> IpReservation:
-    """Erste freie Adresse wählen, live verifizieren, Reservierung anlegen (mit Audit)."""
+    """Freie Adresse wählen, live verifizieren (FortiGate-ARP + ICMP-Ping), anlegen (Audit)."""
     net = ipaddress.ip_network(cidr, strict=False)
     site_id = await site_for_ip(session, str(net.network_address + 1))
     arp_ips: set[str] = set()
-    verify_status = "skipped"
+    arp_status = "skipped"
     if do_live_verify:
-        arp_ips, verify_status = await _site_firewall_arp(session, site_id)
+        arp_ips, arp_status = await _site_firewall_arp(session, site_id)
 
     candidates = await free_ips(session, cidr, limit=50)
     chosen: str | None = None
+    ping_status = "skipped"
     for ip in candidates:
-        if ip in arp_ips:  # live belegt, obwohl in NetBuddy unbekannt
+        if ip in arp_ips:  # live belegt (ARP), obwohl in NetBuddy unbekannt
             continue
+        if do_ping:
+            replied = await _ping(ip)
+            if replied is True:  # antwortet -> belegt, nächster Kandidat
+                continue
+            ping_status = "no-reply" if replied is False else "unavailable"
         chosen = ip
         break
     if chosen is None:
-        raise AllocationError(f"Keine freie Adresse in {cidr} (Live-Verify: {verify_status})")
+        raise AllocationError(
+            f"Keine freie Adresse in {cidr} (ARP: {arp_status}, Ping: {ping_status})"
+        )
 
     now = datetime.now(UTC)
+    verified = f"arp:{arp_status}|ping:{ping_status}"[:32]
     row = IpReservation(
         ip=chosen,
         hostname=hostname,
@@ -408,8 +459,8 @@ async def allocate(
         zone=zone or zone_for_ip(chosen),
         status=IpReservationStatus.ACTIVE,
         source="allocated",
-        last_verified_at=now if do_live_verify else None,
-        verified_result=verify_status if do_live_verify else None,
+        last_verified_at=now if (do_live_verify or do_ping) else None,
+        verified_result=verified if (do_live_verify or do_ping) else None,
     )
     session.add(row)
     await session.flush()
@@ -418,6 +469,135 @@ async def allocate(
         actor,
         "ip.allocate",
         chosen,
-        {"hostname": hostname, "cidr": cidr, "verify": verify_status},
+        {"hostname": hostname, "cidr": cidr, "arp": arp_status, "ping": ping_status},
     )
     return row
+
+
+# --- Abgleich gegen die Serverliste (physical/virtual) -----------------------------------------
+
+
+class MatchRow(BaseModel):
+    ip: str
+    hostname: str | None
+
+
+class ServerRow(BaseModel):
+    ip: str
+    kind: str
+    name: str
+
+
+class MatchReport(BaseModel):
+    reservations: int
+    matched: int
+    matched_by_ip: int
+    matched_by_name: int
+    server_unmatched: list[MatchRow] = []  # server-artige Reservierung ohne Inventar-Treffer
+    servers_not_in_list: list[ServerRow] = []  # Inventar-Server im Server-Netz, nicht in der Liste
+
+
+def _norm_name(n: str | None) -> str:
+    return re.sub(r"[^a-z0-9]", "", (n or "").lower())
+
+
+def _slash24(ip: str) -> str:
+    p = ip.split(".")
+    return f"{p[0]}.{p[1]}.{p[2]}.0/24" if len(p) == 4 else ""
+
+
+async def match_servers(session: AsyncSession) -> MatchReport:
+    """Reservierungen gegen physical/virtual Server (vCenter) abgleichen.
+
+    Setzt je Treffer ``fqdn`` + ``linked_server_id``/``linked_server_kind`` (Querlink); Treffer per
+    IP (autoritativ), sonst per eindeutigem Namen. Liefert einen Reconciliation-Report.
+    """
+    res = (
+        (await session.execute(select(IpReservation).where(IpReservation.deleted_at.is_(None))))
+        .scalars()
+        .all()
+    )
+    phys = (
+        (await session.execute(select(PhysicalServer).where(PhysicalServer.deleted_at.is_(None))))
+        .scalars()
+        .all()
+    )
+    virt = (
+        (await session.execute(select(VirtualServer).where(VirtualServer.deleted_at.is_(None))))
+        .scalars()
+        .all()
+    )
+
+    # IP -> (kind, id, display, dns)
+    ipidx: dict[str, tuple[str, uuid.UUID, str, str | None]] = {}
+    for p in phys:
+        for ip in filter(None, [str(p.mgmt_ip) if p.mgmt_ip else None, *(p.ip_addresses or [])]):
+            ipidx.setdefault(ip, ("physical", p.id, p.hostname, p.dns_name))
+    for v in virt:
+        for ip in v.ip_addresses or []:
+            ipidx.setdefault(str(ip), ("virtual", v.id, v.name, v.dns_name))
+
+    # Name -> Eintrag; mehrdeutige Namen ausschließen (nicht verlinken)
+    nameidx: dict[str, tuple[str, uuid.UUID, str, str | None]] = {}
+    ambiguous: set[str] = set()
+
+    def _add_name(key: str, entry: tuple[str, uuid.UUID, str, str | None]) -> None:
+        if not key:
+            return
+        if key in nameidx and nameidx[key][1] != entry[1]:
+            ambiguous.add(key)
+        else:
+            nameidx[key] = entry
+
+    for p in phys:
+        entry = ("physical", p.id, p.hostname, p.dns_name)
+        _add_name(_norm_name(p.hostname), entry)
+        if p.dns_name:
+            _add_name(_norm_name(p.dns_name.split(".")[0]), entry)
+    for v in virt:
+        entry = ("virtual", v.id, v.name, v.dns_name)
+        _add_name(_norm_name(v.name.split(".")[0]), entry)
+        if v.dns_name:
+            _add_name(_norm_name(v.dns_name.split(".")[0]), entry)
+
+    resips = {str(r.ip) for r in res}
+    server_subnets = {_slash24(str(r.ip)) for r in res if r.zone == "server"}
+
+    report = MatchReport(reservations=len(res), matched=0, matched_by_ip=0, matched_by_name=0)
+    for r in res:
+        ip = str(r.ip)
+        hit = ipidx.get(ip)
+        by_ip = hit is not None
+        if hit is None and r.hostname:
+            key = _norm_name(r.hostname)
+            if key not in ambiguous:
+                hit = nameidx.get(key)
+        if hit is not None:
+            kind, sid, display, dns = hit
+            r.fqdn = dns or display
+            r.linked_server_id = sid
+            r.linked_server_kind = kind
+            report.matched += 1
+            if by_ip:
+                report.matched_by_ip += 1
+            else:
+                report.matched_by_name += 1
+        else:
+            r.fqdn = None
+            r.linked_server_id = None
+            r.linked_server_kind = None
+            name = _norm_name(r.hostname)
+            looks_server = r.zone == "server" and not any(
+                x in name for x in ("drac", "storage", "computer")
+            )
+            if looks_server:
+                report.server_unmatched.append(MatchRow(ip=ip, hostname=r.hostname))
+
+    for ip, (kind, _sid, display, _dns) in ipidx.items():
+        if _slash24(ip) in server_subnets and ip not in resips:
+            report.servers_not_in_list.append(ServerRow(ip=ip, kind=kind, name=display))
+
+    report.server_unmatched.sort(key=lambda m: ipaddress.ip_address(m.ip))
+    report.servers_not_in_list.sort(key=lambda m: ipaddress.ip_address(m.ip))
+    await session.flush()
+    return report

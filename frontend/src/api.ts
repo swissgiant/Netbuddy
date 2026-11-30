@@ -868,7 +868,18 @@ export interface IpReservation {
   notes: string | null;
   last_verified_at: string | null;
   verified_result: string | null;
+  fqdn: string | null;
+  linked_server_id: string | null;
+  linked_server_kind: string | null;
   created_at: string;
+}
+export interface IpMatchReport {
+  reservations: number;
+  matched: number;
+  matched_by_ip: number;
+  matched_by_name: number;
+  server_unmatched: { ip: string; hostname: string | null }[];
+  servers_not_in_list: { ip: string; kind: string; name: string }[];
 }
 export interface IpImportRow {
   ip: string;
@@ -914,11 +925,15 @@ export const deleteIpReservation = (id: string) =>
 export const fetchFreeIps = (cidr: string, limit = 20) =>
   http<string[]>(`/ipam/free?cidr=${encodeURIComponent(cidr)}&limit=${limit}`);
 export const allocateIp = (body: {
-  cidr: string;
   hostname: string;
+  site_id?: string;
+  cidr?: string;
   zone?: string | null;
   do_live_verify?: boolean;
+  do_ping?: boolean;
 }) => http<IpReservation>("/ipam/allocate", { method: "POST", body: JSON.stringify(body) });
+export const matchIpServers = () =>
+  http<IpMatchReport>("/ipam/match", { method: "POST" });
 export const importIpList = (text: string, dryRun: boolean) =>
   http<IpImportSummary>(`/ipam/import?dry_run=${dryRun}`, {
     method: "POST",

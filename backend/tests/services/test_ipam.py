@@ -1,6 +1,7 @@
 """Tests für IPAM: Parser-Edgecases, used/free-Logik, allocate ohne Live-Verify."""
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from netbuddy.db.models import (
@@ -9,6 +10,7 @@ from netbuddy.db.models import (
     IpReservation,
     IpReservationStatus,
     PhysicalServer,
+    VirtualServer,
 )
 from netbuddy.services import ipam
 
@@ -99,10 +101,58 @@ async def test_allocate_without_live_verify(db_session: AsyncSession) -> None:
     await db_session.flush()
 
     row = await ipam.allocate(
-        db_session, cidr="10.120.20.0/24", hostname="neu-host", do_live_verify=False
+        db_session,
+        cidr="10.120.20.0/24",
+        hostname="neu-host",
+        do_live_verify=False,
+        do_ping=False,
     )
     assert row.ip == "10.120.20.3"  # .1 Gateway, .2 belegt -> .3
     assert row.hostname == "neu-host"
     assert row.status == IpReservationStatus.ACTIVE
     assert row.source == "allocated"
     assert row.zone == "server"
+
+
+@pytest.mark.asyncio
+async def test_match_servers_links_and_reports(db_session: AsyncSession) -> None:
+    # Reservierung mit Inventar-Treffer (per IP) -> wird verlinkt + FQDN gesetzt
+    db_session.add(
+        IpReservation(
+            ip="10.120.20.50",
+            hostname="BLS-SRV-X",
+            zone="server",
+            status=IpReservationStatus.ACTIVE,
+        )
+    )
+    # Reservierung ohne Treffer (server-artig) -> gilt als ggf. gelöscht
+    db_session.add(
+        IpReservation(
+            ip="10.120.20.51",
+            hostname="BLS-SRV-Weg",
+            zone="server",
+            status=IpReservationStatus.ACTIVE,
+        )
+    )
+    db_session.add(PhysicalServer(hostname="irrelevant", mgmt_ip="10.9.9.9"))
+    db_session.add(
+        VirtualServer(
+            name="BLS-SRV-X", dns_name="bls-srv-x.bls.local", ip_addresses=["10.120.20.50"]
+        )
+    )
+    # VM im Server-Netz, aber nicht in der Liste -> fehlt
+    db_session.add(VirtualServer(name="BLS-SRV-New", ip_addresses=["10.120.20.52"]))
+    await db_session.flush()
+
+    report = await ipam.match_servers(db_session)
+    rows = {
+        str(r.ip): r
+        for r in (await db_session.execute(select(IpReservation))).scalars().all()
+    }
+
+    assert rows["10.120.20.50"].fqdn == "bls-srv-x.bls.local"
+    assert rows["10.120.20.50"].linked_server_kind == "virtual"
+    assert rows["10.120.20.50"].linked_server_id is not None
+    assert rows["10.120.20.51"].linked_server_id is None
+    assert any(m.ip == "10.120.20.51" for m in report.server_unmatched)
+    assert any(m.ip == "10.120.20.52" for m in report.servers_not_in_list)
