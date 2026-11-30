@@ -854,3 +854,73 @@ export interface StorageTreeNode {
   is_group: boolean; children: StorageChild[];
 }
 export const fetchStorageTree = () => http<StorageTreeNode[]>("/storage-devices/tree");
+
+// --- IPAM (feste IP-Liste) -------------------------------------------------------------------
+export interface IpReservation {
+  id: string;
+  ip: string;
+  hostname: string | null;
+  site_id: string | null;
+  site_name: string | null;
+  zone: string | null;
+  status: string;
+  source: string | null;
+  notes: string | null;
+  last_verified_at: string | null;
+  verified_result: string | null;
+  created_at: string;
+}
+export interface IpImportRow {
+  ip: string;
+  hostname: string | null;
+  zone: string;
+  status: string;
+  action: string;
+  notes: string | null;
+}
+export interface IpImportSummary {
+  dry_run: boolean;
+  created: string[];
+  updated: string[];
+  conflicts: string[];
+  rows: IpImportRow[];
+}
+
+export const fetchIpReservations = (params?: {
+  site_id?: string;
+  zone?: string;
+  status?: string;
+  q?: string;
+}) => {
+  const qs = new URLSearchParams();
+  if (params?.site_id) qs.set("site_id", params.site_id);
+  if (params?.zone) qs.set("zone", params.zone);
+  if (params?.status) qs.set("status", params.status);
+  if (params?.q) qs.set("q", params.q);
+  const s = qs.toString();
+  return http<IpReservation[]>(`/ipam/reservations${s ? `?${s}` : ""}`);
+};
+export const createIpReservation = (body: {
+  ip: string;
+  hostname?: string | null;
+  zone?: string | null;
+  status?: string;
+  notes?: string | null;
+}) => http<IpReservation>("/ipam/reservations", { method: "POST", body: JSON.stringify(body) });
+export const updateIpReservation = (id: string, body: Partial<IpReservation>) =>
+  http<IpReservation>(`/ipam/reservations/${id}`, { method: "PATCH", body: JSON.stringify(body) });
+export const deleteIpReservation = (id: string) =>
+  http<void>(`/ipam/reservations/${id}`, { method: "DELETE" });
+export const fetchFreeIps = (cidr: string, limit = 20) =>
+  http<string[]>(`/ipam/free?cidr=${encodeURIComponent(cidr)}&limit=${limit}`);
+export const allocateIp = (body: {
+  cidr: string;
+  hostname: string;
+  zone?: string | null;
+  do_live_verify?: boolean;
+}) => http<IpReservation>("/ipam/allocate", { method: "POST", body: JSON.stringify(body) });
+export const importIpList = (text: string, dryRun: boolean) =>
+  http<IpImportSummary>(`/ipam/import?dry_run=${dryRun}`, {
+    method: "POST",
+    body: JSON.stringify({ text }),
+  });

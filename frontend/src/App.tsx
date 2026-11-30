@@ -6,6 +6,7 @@ import { CatoView } from "./views/CatoView";
 import { CredentialsView } from "./views/CredentialsView";
 import { DevicesView } from "./views/DevicesView";
 import { DiscoveryView } from "./views/DiscoveryView";
+import { IpamView } from "./views/IpamView";
 import { LoginView } from "./views/LoginView";
 import { PhysicalServersView } from "./views/PhysicalServersView";
 import { PoeView } from "./views/PoeView";
@@ -28,6 +29,7 @@ type View =
   | "poe"
   | "sites"
   | "vlans"
+  | "ipam"
   | "pservers"
   | "vservers"
   | "storage"
@@ -46,6 +48,7 @@ const NAV: { key: View; label: string; adminOnly?: boolean }[] = [
   { key: "poe", label: "🔌 PoE/AP" },
   { key: "sites", label: "📍 Standorte" },
   { key: "vlans", label: "🏷️ VLANs" },
+  { key: "ipam", label: "📑 IP-Liste" },
   { key: "pservers", label: "🖥️ Phys. Server" },
   { key: "vservers", label: "🧩 Virt. Server" },
   { key: "storage", label: "💾 Storage" },
@@ -115,6 +118,7 @@ export default function App() {
         {view === "poe" && <PoeView />}
         {view === "sites" && <SitesView />}
         {view === "vlans" && <VlanView />}
+        {view === "ipam" && <IpamView />}
         {view === "pservers" && <PhysicalServersView />}
         {view === "vservers" && <VirtualServersView />}
         {view === "storage" && <StorageDevicesView />}
