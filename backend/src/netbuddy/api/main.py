@@ -17,6 +17,7 @@ from netbuddy.api.routes import (
     discovery,
     health,
     inventory,
+    ipam,
     passwordstate,
     physical_servers,
     poe,
@@ -85,6 +86,7 @@ def create_app() -> FastAPI:
     app.include_router(audit.router)
     app.include_router(search.router)
     app.include_router(poe.router)
+    app.include_router(ipam.router)
     return app
 
 

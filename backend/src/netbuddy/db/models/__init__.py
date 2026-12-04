@@ -12,6 +12,7 @@ from netbuddy.db.models.device_credential import CredentialProtocol, DeviceCrede
 from netbuddy.db.models.discovery_run import DiscoveryRun, DiscoveryStatus
 from netbuddy.db.models.host import ArpEntry, Host
 from netbuddy.db.models.interface import AdminStatus, Interface, OperStatus
+from netbuddy.db.models.ip_reservation import IpReservation, IpReservationStatus
 from netbuddy.db.models.lldp_neighbor import LldpNeighbor
 from netbuddy.db.models.mac_entry import MacAddressEntry, MacEntryType
 from netbuddy.db.models.oidc_config import OidcConfig
@@ -52,6 +53,8 @@ __all__ = [
     "HardwareStatus",
     "Host",
     "Interface",
+    "IpReservation",
+    "IpReservationStatus",
     "LldpNeighbor",
     "MacAddressEntry",
     "MacEntryType",

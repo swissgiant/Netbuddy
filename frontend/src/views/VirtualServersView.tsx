@@ -12,10 +12,10 @@ const POWER = ["on", "off", "suspended", "unknown"];
 const POWER_ICON: Record<string, string> = { on: "🟢", off: "⚫", suspended: "🟡", unknown: "⚪" };
 const gb = (mb: number | null) => (mb == null ? "" : `${Math.round(mb / 1024)} GB`);
 
-export function VirtualServersView() {
+export function VirtualServersView({ initialQuery }: { initialQuery?: string } = {}) {
   const [rows, setRows] = useState<VirtualServer[]>([]);
   const [sites, setSites] = useState<Site[]>([]);
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(initialQuery ?? "");
   const [siteFilter, setSiteFilter] = useState("");
   const [clusterFilter, setClusterFilter] = useState("");
   const [powerFilter, setPowerFilter] = useState("");

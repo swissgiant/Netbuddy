@@ -6,6 +6,7 @@ import { CatoView } from "./views/CatoView";
 import { CredentialsView } from "./views/CredentialsView";
 import { DevicesView } from "./views/DevicesView";
 import { DiscoveryView } from "./views/DiscoveryView";
+import { IpamView } from "./views/IpamView";
 import { LoginView } from "./views/LoginView";
 import { PhysicalServersView } from "./views/PhysicalServersView";
 import { PoeView } from "./views/PoeView";
@@ -28,6 +29,7 @@ type View =
   | "poe"
   | "sites"
   | "vlans"
+  | "ipam"
   | "pservers"
   | "vservers"
   | "storage"
@@ -46,6 +48,7 @@ const NAV: { key: View; label: string; adminOnly?: boolean }[] = [
   { key: "poe", label: "🔌 PoE/AP" },
   { key: "sites", label: "📍 Standorte" },
   { key: "vlans", label: "🏷️ VLANs" },
+  { key: "ipam", label: "📑 IP-Liste" },
   { key: "pservers", label: "🖥️ Phys. Server" },
   { key: "vservers", label: "🧩 Virt. Server" },
   { key: "storage", label: "💾 Storage" },
@@ -59,7 +62,20 @@ const NAV: { key: View; label: string; adminOnly?: boolean }[] = [
 
 export default function App() {
   const [view, setView] = useState<View>("topology");
+  const [pserverQuery, setPserverQuery] = useState<string | undefined>();
+  const [vserverQuery, setVserverQuery] = useState<string | undefined>();
   const [theme, setTheme] = useState<Theme>(initialTheme());
+
+  // Querlink aus der IP-Liste auf den Server (öffnet die Liste mit vorgefülltem Filter)
+  const openServer = (kind: string, query: string) => {
+    if (kind === "virtual") {
+      setVserverQuery(query);
+      setView("vservers");
+    } else {
+      setPserverQuery(query);
+      setView("pservers");
+    }
+  };
   // undefined = lädt, null = nicht angemeldet
   const [user, setUser] = useState<AuthUser | null | undefined>(undefined);
 
@@ -115,8 +131,9 @@ export default function App() {
         {view === "poe" && <PoeView />}
         {view === "sites" && <SitesView />}
         {view === "vlans" && <VlanView />}
-        {view === "pservers" && <PhysicalServersView />}
-        {view === "vservers" && <VirtualServersView />}
+        {view === "ipam" && <IpamView onOpenServer={openServer} />}
+        {view === "pservers" && <PhysicalServersView initialQuery={pserverQuery} />}
+        {view === "vservers" && <VirtualServersView initialQuery={vserverQuery} />}
         {view === "storage" && <StorageDevicesView />}
         {view === "vcenter" && <VcenterView />}
         {view === "credentials" && <CredentialsView />}

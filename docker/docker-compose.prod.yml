@@ -43,6 +43,9 @@ services:
       REDIS_URL: redis://redis:6379
       USE_SECURE_COOKIES: "true"
       API_HOST: 0.0.0.0
+    # Unprivilegiertes ICMP (ping) für den IPAM-Allocator (Ping-Prüfung freier IPs).
+    sysctls:
+      - net.ipv4.ping_group_range=0 2147483647
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
